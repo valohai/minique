@@ -110,7 +110,7 @@ class JobRunner:
         except Exception as exc:
             self.process_exception(sys.exc_info())
             raise exc  # could have had an exception in process_exception  # noqa: TRY201
-        interrupt = False
+        stop_exc: BaseException | None = None
         success = False
         encoded_value = encoding.encode({"error": "unknown"})
         start_time = time.time()
@@ -130,7 +130,9 @@ class JobRunner:
                 error_value,
                 failsafe=True,
             )
-            interrupt = isinstance(exc, KeyboardInterrupt)
+            if isinstance(exc, self.worker.stop_exceptions):
+                # Re-raised once the job is completed, to stop the worker.
+                stop_exc = exc
             self.process_exception(excinfo)
         finally:
             end_time = time.time()
@@ -145,6 +147,8 @@ class JobRunner:
                 except AlreadyResulted:
                     self.log.exception("Job %s already has a result", self.job.id)
                     break
+                except self.worker.stop_exceptions:
+                    raise  # Some (e.g. `BdbQuit`) are `Exception`s; don't retry them.
                 except Exception:
                     # https://cloud.google.com/iot/docs/how-tos/exponential-backoff
                     delay = min(30, 2**attempt + random.uniform(0, 1))
@@ -154,8 +158,8 @@ class JobRunner:
                         exc_info=True,
                     )
                     time.sleep(delay)
-        if interrupt:  # pragma: no cover
-            raise KeyboardInterrupt("Interrupt")
+        if stop_exc is not None:
+            raise stop_exc
 
     def process_exception(self, excinfo: ExcInfo) -> None:
         try:
