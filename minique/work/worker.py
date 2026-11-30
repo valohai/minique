@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import threading
 import time
 from collections.abc import Iterable
 from os import getpid
@@ -30,6 +31,9 @@ class Worker:
     affinity_window = 1800  # seconds a specifier stays "warm" after last use
     affinity_max_specifiers = 50  # cap on simultaneously-warm specifiers
 
+    # Exceptions that make `loop()` stop quietly (e.g. add `bdb.BdbQuit`).
+    stop_exceptions: tuple[type[BaseException], ...] = (KeyboardInterrupt,)
+
     def __init__(
         self,
         redis: RedisClient,
@@ -41,6 +45,7 @@ class Worker:
         self.log = logging.getLogger(f"{__name__}.{self.id.replace('.', '_')}")
         assert all(isinstance(q, Queue) for q in queues)
         self.warm_specifiers: dict[str, float] = {}
+        self.stop_event = threading.Event()
 
     @classmethod
     def for_queue_names(
@@ -150,14 +155,76 @@ class Worker:
 
         return job
 
-    def loop(self) -> None:  # pragma: no cover
-        while True:
+    def loop(self) -> None:
+        """
+        Run ticks until `stop()` is called or a stop exception (see `stop_exceptions`) is raised.
+        """
+        consecutive_failures = 0
+        while not self.stop_event.is_set():
+            # The outer `try` also covers the hooks, so e.g. Ctrl-C during the backoff wait stops quietly.
             try:
-                self.tick()
-            except KeyboardInterrupt:
+                try:
+                    job = self.tick()
+                except self.stop_exceptions:
+                    raise  # Some (e.g. `BdbQuit`) are `Exception`s; don't treat them as tick errors.
+                except Exception as exc:  # noqa: BLE001 -- handled by handle_tick_error()
+                    consecutive_failures += 1
+                    self.handle_tick_error(exc, consecutive_failures)
+                else:
+                    consecutive_failures = 0
+                    if not job:
+                        self.on_empty_tick()
+            except self.stop_exceptions:
                 break
-            except Exception:
-                self.log.exception("Unexpected worker tick error")
+
+    def stop(self) -> None:
+        """
+        Ask `loop()` to stop after the current tick, interrupting any wait in progress.
+
+        Call this from another thread, not from a signal handler: `threading.Event.set()`
+        can deadlock if the signal arrives while the main thread holds the event's lock.
+        To stop from a signal handler, raise one of `stop_exceptions` instead.
+        """
+        self.stop_event.set()
+
+    def handle_tick_error(self, exc: Exception, consecutive_failures: int) -> None:
+        """
+        Handle an exception raised by `tick()` within `loop()`.
+
+        The default implementation logs the error,
+        then waits for `get_error_backoff()` seconds (cut short by `stop()`).
+
+        Override this to e.g. re-raise errors that should end the worker
+        (call `super()` for the default behavior for other errors).
+        """
+        delay = self.get_error_backoff(consecutive_failures)
+        if consecutive_failures == 1:
+            self.log.error(
+                "Unexpected worker tick error, trying again in %.1f sec",
+                delay,
+                exc_info=exc,
+            )
+        else:
+            # Only a warning, so a long outage doesn't flood error reporting.
+            self.log.warning(
+                "Unexpected worker tick error (%d in a row), trying again in %.1f sec",
+                consecutive_failures,
+                delay,
+                exc_info=exc,
+            )
+        self.stop_event.wait(delay)
+
+    def on_empty_tick(self) -> None:
+        """
+        Called after a tick that had no job to run (e.g. the queue pop timed out).
+        Does nothing by default, as popping already waits for up to `queue_timeout`.
+        """
+
+    def get_error_backoff(self, consecutive_failures: int) -> float:
+        """
+        Return how long to wait (in seconds) after the given number of consecutive tick failures.
+        """
+        return min(10.0, 2.0 ** min(consecutive_failures - 1, 4))
 
     def process_exception(
         self,
