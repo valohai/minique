@@ -40,3 +40,11 @@ def job_with_a_message() -> int:
     job.set_meta({"message": "progress occurs", "status": [1, 2, 3]})
     _wait_for_message_passing()
     return 42
+
+
+class StopWorkerRequest(Exception):
+    """A stop exception that, like `bdb.BdbQuit`, is an `Exception`."""
+
+
+def job_that_stops_worker():
+    raise StopWorkerRequest("time to go")

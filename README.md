@@ -51,6 +51,15 @@ job = get_job(redis, job_id)
 - Set the callables the worker will allow with `--allow-callable`.
     - Alternately, you may wish to subclass `minique.work.job_runner.JobRunner`
       to specify an entirely different lookup mechanism.
+- If a worker tick fails (e.g. Redis is unreachable),
+  the worker loop backs off exponentially before trying again.
+    - Call `Worker.stop()` from another thread to stop the loop after the current tick;
+      this also cuts the wait short. From a signal handler, raise one of
+      `Worker.stop_exceptions` (e.g. `KeyboardInterrupt`) instead.
+    - Override `Worker.handle_tick_error()` to customize error handling
+      (e.g. re-raise errors that should terminate the worker),
+      `Worker.on_empty_tick()` to act on ticks with no work,
+      and `Worker.stop_exceptions` to add exceptions that quietly stop the loop.
 
 ```bash
 $ minique -u redis://localhost:6379/4 -q work -q anotherqueue -q thirdqueue --allow-callable 'my_jobs.*'
