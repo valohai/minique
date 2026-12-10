@@ -24,13 +24,13 @@ from redis import Redis  # (or from valkey import Valkey as Redis)
 from minique.api import enqueue, get_job
 
 # Get a Redis connection, somehow.
-redis = Redis.from_url('redis://localhost:6379/4')
+redis = Redis.from_url("redis://localhost:6379/4")
 
 job = enqueue(
     redis=redis,
-    queue_name='work',
-    callable='my_jobs.calcumacalate',  # Dotted path to your callable.
-    kwargs={'a': 5, 'b': 5},  # Only kwargs supported.
+    queue_name="work",
+    callable="my_jobs.calcumacalate",  # Dotted path to your callable.
+    kwargs={"a": 5, "b": 5},  # Only kwargs supported.
     # You can also set a `job_id` yourself (but it must be unique)
 )
 
@@ -81,13 +81,13 @@ from redis import Redis  # (or from valkey import Valkey as Redis)
 from minique.api import enqueue_priority, get_job
 
 # Get a Redis connection, somehow.
-redis = Redis.from_url('redis://localhost:6379/4')
+redis = Redis.from_url("redis://localhost:6379/4")
 
 job = enqueue_priority(
     redis=redis,
-    queue_name='urgent_work',
-    callable='my_jobs.calcumacalate',  # Dotted path to your callable.
-    kwargs={'a': 5, 'b': 5},  # Only kwargs supported.
+    queue_name="urgent_work",
+    callable="my_jobs.calcumacalate",  # Dotted path to your callable.
+    kwargs={"a": 5, "b": 5},  # Only kwargs supported.
     priority=1,  # Integer
     # You can also set a `job_id` yourself (but it must be unique)
 )
@@ -121,8 +121,12 @@ from the base queue, and jobs may be picked up by any worker regardless of affin
 from minique.api import enqueue
 
 # Two jobs that both need the same large dataset will prefer the same worker:
-job_a = enqueue(redis, 'training', 'my_jobs.train', kwargs={'fold': 0}, affinity=['dataset-42'])
-job_b = enqueue(redis, 'training', 'my_jobs.train', kwargs={'fold': 1}, affinity=['dataset-42'])
+job_a = enqueue(
+    redis, "training", "my_jobs.train", kwargs={"fold": 0}, affinity=["dataset-42"]
+)
+job_b = enqueue(
+    redis, "training", "my_jobs.train", kwargs={"fold": 1}, affinity=["dataset-42"]
+)
 ```
 
 `enqueue_priority` accepts `affinity` too; each affinity sub-queue is itself a priority queue,
